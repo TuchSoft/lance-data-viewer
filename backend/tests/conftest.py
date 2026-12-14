@@ -49,7 +49,12 @@ def _seed() -> None:
     db.create_table("dotted.v2", data=[{"id": 1}], mode="overwrite")
     db.create_table(
         "mixed",
-        data=[{"id": 1, 'we"ird': "v1", "blob": "A" * 600, "vec": [0.1, 0.2, 0.3]}],
+        data=[{"id": 1, 'we"ird': "A" * 600, 'v"ec': [0.1, 0.2, 0.3]}],
+        mode="overwrite",
+    )
+    db.create_table(
+        "hdrinj",
+        data=[{"<img src=x onerror=name=1>": "v1"}],
         mode="overwrite",
     )
     db.create_table(
@@ -67,6 +72,51 @@ import app as app_module  # noqa: E402  (needs DATA_PATH and sys.path above)
 @pytest.fixture(scope="session")
 def app():
     return app_module
+
+
+@pytest.fixture(scope="session")
+def data_dir():
+    return DATA_DIR
+
+
+@pytest.fixture(scope="session")
+def base_url(app):
+    """Serve the real app on a free loopback port for browser tests."""
+    import socket
+    import threading
+    import time
+
+    import uvicorn
+
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    port = sock.getsockname()[1]
+    sock.close()
+
+    server = uvicorn.Server(uvicorn.Config(app.app, host="127.0.0.1", port=port, log_level="warning"))
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+
+    deadline = time.time() + 20
+    while not server.started and time.time() < deadline:
+        time.sleep(0.05)
+    assert server.started, "uvicorn did not start"
+
+    yield f"http://127.0.0.1:{port}"
+
+    server.should_exit = True
+    thread.join(timeout=10)
+
+
+@pytest.fixture(scope="session")
+def browser_page(base_url):
+    """A fresh Chromium page; skips the suite when Playwright is absent."""
+    playwright_api = pytest.importorskip("playwright.sync_api")
+    with playwright_api.sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page()
+        yield page, base_url
+        browser.close()
 
 
 @pytest.fixture(scope="session")

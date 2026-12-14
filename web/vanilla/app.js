@@ -1,3 +1,18 @@
+// Dataset content is untrusted input. Every value interpolated into an HTML
+// string below goes through this first; DataTables inserts the return value of
+// a `render` callback, and column titles, as HTML.
+const HTML_ESCAPES = {
+  "&": "&amp;",
+  "<": "&lt;",
+  ">": "&gt;",
+  '"': "&quot;",
+  "'": "&#39;",
+};
+
+function escapeHtml(value) {
+  return String(value).replace(/[&<>"']/g, (char) => HTML_ESCAPES[char]);
+}
+
 class LanceViewer {
   constructor() {
     this.currentDataset = null;
@@ -120,8 +135,8 @@ class LanceViewer {
         const pyarrowVersion = data.pyarrow_version || "unknown";
         this.elements.healthStatus.innerHTML = `
                     <div class="version-info">
-                        <div class="app-version">Lance Data Viewer v${data.app_version}</div>
-                        <div class="lance-version">LanceDB ${lanceVersion} • PyArrow ${pyarrowVersion}</div>
+                        <div class="app-version">Lance Data Viewer v${escapeHtml(data.app_version)}</div>
+                        <div class="lance-version">LanceDB ${escapeHtml(lanceVersion)} • PyArrow ${escapeHtml(pyarrowVersion)}</div>
                     </div>
                 `;
         this.elements.healthStatus.className = "health-status healthy";
@@ -475,10 +490,11 @@ class LanceViewer {
 
     // Prepare columns array for DataTables
     const dtColumns = this.selectedColumns.map((colName) => {
+      const safeName = escapeHtml(colName);
       return {
         data: colName,
         name: colName,
-        title: colName,
+        title: safeName,
         searchable: true,
         orderable: true,
         render: (data, type, row, meta) => {
@@ -486,33 +502,36 @@ class LanceViewer {
           // We only want to transform for display
           if (type !== "display") return data;
 
+          const placeholder = (cssClass) =>
+            `<div class="${cssClass}" data-row="${meta.row}" data-col="${safeName}"></div>`;
+
           if (data && typeof data === "object") {
             if (data.type === "vector") {
               // We return a placeholder div that we'll populate after draw
-              return `<div class="dt-vector-placeholder" data-row="${meta.row}" data-col="${colName}"></div>`;
+              return placeholder("dt-vector-placeholder");
             } else if (data.type === "media") {
               // Media (image/audio/video) placeholder, filled after draw
-              return `<div class="dt-media-placeholder" data-row="${meta.row}" data-col="${colName}"></div>`;
+              return placeholder("dt-media-placeholder");
             } else if (data.error) {
-              return `<span class="co-primitive">Error: ${data.error}</span>`;
+              return `<span class="co-primitive">Error: ${escapeHtml(data.error)}</span>`;
             } else {
               // Complex object placeholder
-              return `<div class="dt-complex-placeholder" data-row="${meta.row}" data-col="${colName}"></div>`;
+              return placeholder("dt-complex-placeholder");
             }
           }
 
           // Simple text wrapping
           if (typeof data === "string") {
             if (data.length > 500) {
-              return `<div class="dt-longtext-placeholder" data-row="${meta.row}" data-col="${colName}"></div>`;
+              return placeholder("dt-longtext-placeholder");
             } else if (data.length >= 40) {
-              return `<p class="dt-plain-text">${String(data)}</p>`;
+              return `<p class="dt-plain-text">${escapeHtml(data)}</p>`;
             }
           }
 
           return data === null
             ? '<span class="co-null">null</span>'
-            : String(data);
+            : escapeHtml(data);
         },
       };
     });
@@ -735,7 +754,7 @@ class LanceViewer {
     if (vectorData.model === "likely_clip") {
       info.innerHTML = `
                 <span class="vector-model">CLIP</span>
-                <span class="vector-dim">dim: ${vectorData.dim}</span>
+                <span class="vector-dim">dim: ${escapeHtml(vectorData.dim)}</span>
                 <span class="vector-norm">norm: ${vectorData.norm.toFixed(3)}</span>
             `;
       if (vectorData.stats && vectorData.stats.normalized) {
@@ -801,12 +820,12 @@ class LanceViewer {
     const tooltip = this.elements.tooltip;
     const content = tooltip.querySelector(".tooltip-content");
 
-    let tooltipHtml = `<strong>${columnName}</strong><br>`;
+    let tooltipHtml = `<strong>${escapeHtml(columnName)}</strong><br>`;
 
     if (vectorData.model === "likely_clip") {
       tooltipHtml += `
                 <span class="model-badge">CLIP Embedding</span><br>
-                ${vectorData.description}<br><br>
+                ${escapeHtml(vectorData.description)}<br><br>
                 Dimension: ${vectorData.dim}<br>
                 Norm: ${vectorData.norm.toFixed(4)} ${vectorData.stats.normalized ? "(normalized ✓)" : ""}<br>
                 Range: ${vectorData.min.toFixed(4)} to ${vectorData.max.toFixed(4)}<br>
