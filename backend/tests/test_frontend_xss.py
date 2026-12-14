@@ -11,16 +11,37 @@ import pytest
 pytestmark = pytest.mark.usefixtures("browser_page")
 
 
-def _open(page, base_url, dataset):
+def _open(page, base_url, dataset, rows=1):
+    """Load a dataset and wait for real rows.
+
+    DataTables renders its "Loading..." placeholder inside the tbody, so
+    waiting for any `td` is not enough - on a slow machine that placeholder
+    is what you get. Wait until the table reports the expected row count and
+    is no longer showing the placeholder.
+    """
     page.goto(f"{base_url}/?dataset={dataset}")
-    page.wait_for_selector("#tableBody tr td", timeout=20000)
+    page.wait_for_function(
+        """(rows) => {
+            const body = document.querySelector('#tableBody');
+            if (!body) return false;
+            const text = (body.innerText || '').trim();
+            if (!text || text.startsWith('Loading') || text.startsWith('No data')) {
+                return false;
+            }
+            const processing = document.querySelector('.dt-processing');
+            if (processing && processing.offsetParent !== null) return false;
+            return body.querySelectorAll('tr').length >= rows;
+        }""",
+        arg=rows,
+        timeout=30000,
+    )
     # onerror/onload handlers fire on the next tick; give them room.
     page.wait_for_timeout(400)
 
 
 def test_cell_payloads_render_as_text_and_never_execute(browser_page):
     page, base_url = browser_page
-    _open(page, base_url, "victim")
+    _open(page, base_url, "victim", rows=2)
 
     assert page.evaluate("window.__pwned") in (None, "")
     assert page.evaluate("window.__long") in (None, "")
@@ -56,10 +77,8 @@ def test_csp_does_not_break_the_ui(browser_page):
 
     page.on("console", record)
     try:
-        page.goto(f"{base_url}/?dataset=victim")
-        page.wait_for_timeout(800)
+        _open(page, base_url, "victim", rows=2)
         assert violations == [], violations
-        page.wait_for_selector("#tableBody tr td", timeout=20000)
         assert page.eval_on_selector_all("#tableBody tr", "els => els.length") == 2
     finally:
         page.remove_listener("console", record)
