@@ -53,8 +53,11 @@ app = FastAPI(
 
 app.add_middleware(
     CORSMiddleware,
+    # The API is unauthenticated read-only data, so a wildcard origin is
+    # accurate. Credentials are off: pairing `*` with allow_credentials made
+    # Starlette reflect any Origin, which let arbitrary sites read datasets.
     allow_origins=["*"],
-    allow_credentials=True,
+    allow_credentials=False,
     allow_methods=["GET", "POST"],
     allow_headers=["*"],
 )
