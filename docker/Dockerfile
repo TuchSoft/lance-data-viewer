@@ -49,7 +49,7 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
 
 # Build arguments for labels (redeclare after FROM)
 ARG LANCEDB_VERSION=0.36.0
-ARG APP_VERSION=0.4.0
+ARG APP_VERSION=0.5.0
 
 LABEL org.opencontainers.image.title="Lance Data Viewer (TuchSoft fork)"
 LABEL org.opencontainers.image.description="Read-only web viewer for Lance datasets, with server-side filtering, search and inline media preview"

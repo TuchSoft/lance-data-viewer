@@ -67,7 +67,7 @@ Known divergences in fork-owned files, and why:
   `renderTable` path is gone.
 - `docker/entrypoint.sh` — no `PORT` support (upstream `769df9b`) and no
   null-safe `DATA_PATH` check. Open item, low priority.
-- `VERSION` — `0.4.0` is the fork version and is **not** comparable with
+- `VERSION` — `0.5.0` is the fork version and is **not** comparable with
   upstream's (`0.3.1`); the two version lines are independent.
 - `scripts/download_web_deps.sh`, `scripts/make-demo-dataset.py` — kept here,
   removed upstream.
