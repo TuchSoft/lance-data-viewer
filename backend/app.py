@@ -3,6 +3,7 @@
 from contextlib import asynccontextmanager
 import json
 import logging
+import math
 import os
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
@@ -113,6 +114,22 @@ def _execute_scalar(con, query: str):
     result = con.sql(query) if hasattr(con, "sql") else con.execute(query)
     rows = result.fetchall()
     return rows[0][0] if rows else None
+
+
+def _json_safe(obj):
+    """Replace non-finite floats with None, recursively.
+
+    Arrow stores NaN and +/-Infinity in double columns - normal in analytics
+    data - but they are not valid JSON and Starlette refuses to encode them,
+    which turned any such dataset into an HTTP 500.
+    """
+    if isinstance(obj, float):
+        return obj if math.isfinite(obj) else None
+    if isinstance(obj, dict):
+        return {key: _json_safe(value) for key, value in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_json_safe(item) for item in obj]
+    return obj
 
 
 def serialize_arrow_value(value):
@@ -244,7 +261,8 @@ def serialize_arrow_value(value):
             return result
 
         # 4. Fallback to normal serialization for strings, ints, dates, etc.
-        return serialize_value(value)
+        # Non-finite floats survive Arrow but break strict JSON encoding.
+        return _json_safe(serialize_value(value))
     except Exception as e:
         logger.warning(f"Error serializing value: {e}")
         return {"error": f"Serialization failed: {str(e)}"}
