@@ -1,0 +1,19 @@
+version: 2
+updates:
+  # Python: keep the runtime dependencies current so "you are running an old
+  # version" never becomes the report we get.
+  - package-ecosystem: pip
+    directory: /backend
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 3
+    groups:
+      python-dependencies:
+        patterns: ["*"]
+
+  # Keep the workflow actions themselves current.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 3
