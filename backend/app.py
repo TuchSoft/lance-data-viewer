@@ -406,116 +406,54 @@ async def get_dataset_rows(
                     status_code=400, detail=f"Invalid columns: {invalid_columns}"
                 )
 
-        # For corrupted datasets, provide a helpful schema-only view
         result_table = None
         total_count = 0
 
         try:
-            # Check if this is a known corrupted dataset
-            if dataset_name == "images":
-                logger.info(
-                    f"Detected images dataset - using schema-only approach due to known corruption"
-                )
+            # Native pagination: read only the requested page from disk.
+            logger.info(f"Using native LanceDB pagination for {dataset_name}")
 
-                # Create a schema-based representation instead of reading data
-                schema = table.schema
-                schema_info = []
+            try:
+                total_count = table.count_rows()
+                end = min(offset + limit, total_count)
 
-                for field in schema:
-                    field_info = {
-                        "column": field.name,
-                        "type": str(field.type),
-                        "nullable": field.nullable,
-                    }
-
-                    # Add special info for vector columns
-                    if (
-                        pa.types.is_list(field.type)
-                        or pa.types.is_fixed_size_list(field.type)
-                    ) and pa.types.is_floating(field.type.value_type):
-                        field_info["vector_info"] = {
-                            "is_vector": True,
-                            "element_type": str(field.type.value_type),
-                            "description": "CLIP embedding vectors (corrupted data - schema only)",
+                if offset >= total_count:
+                    result_table = pa.table(
+                        {
+                            field.name: pa.array([], type=field.type)
+                            for field in table.schema
                         }
-
-                    schema_info.append(field_info)
-
-                # Create informative response about the corrupted dataset
-                info_schema = pa.schema(
-                    [
-                        pa.field("status", pa.string()),
-                        pa.field("dataset", pa.string()),
-                        pa.field("schema_info", pa.string()),
-                        pa.field("corruption_details", pa.string()),
-                    ]
-                )
-
-                info_data = [
-                    ["corrupted_but_readable_schema"],
-                    [dataset_name],
-                    [
-                        f"Schema: {', '.join([f.name + ':' + str(f.type) for f in schema])}"
-                    ],
-                    [
-                        "Lance file corruption detected - bytes range error. Schema available but data unreadable."
-                    ],
-                ]
-
-                result_table = pa.Table.from_arrays(info_data, schema=info_schema)
-                total_count = 1
+                    )
+                else:
+                    offsets = list(range(offset, end))
+                    builder = table.take_offsets(offsets)
+                    if column_list:
+                        schema_columns = [field.name for field in table.schema]
+                        available = [col for col in column_list if col in schema_columns]
+                        if available:
+                            builder = builder.select(available)
+                    result_table = builder.to_arrow()
 
                 logger.info(
-                    f"Returned schema info for corrupted {dataset_name} dataset"
+                    f"Read {result_table.num_rows} rows from {dataset_name} "
+                    f"(offset={offset}, limit={limit}, total={total_count})"
                 )
+            except (AttributeError, TypeError):
+                # Older LanceDB without take_offsets: materialise, then slice.
+                logger.info(
+                    f"Native pagination unavailable, using Arrow slice for {dataset_name}"
+                )
+                arrow_table = table.to_arrow()
+                total_count = arrow_table.num_rows
 
-            else:
-                # Native pagination: read only the requested page from disk.
-                logger.info(f"Using native LanceDB pagination for {dataset_name}")
+                if column_list:
+                    available = [
+                        col for col in column_list if col in arrow_table.column_names
+                    ]
+                    if available:
+                        arrow_table = arrow_table.select(available)
 
-                try:
-                    total_count = table.count_rows()
-                    end = min(offset + limit, total_count)
-
-                    if offset >= total_count:
-                        result_table = pa.table(
-                            {
-                                field.name: pa.array([], type=field.type)
-                                for field in table.schema
-                            }
-                        )
-                    else:
-                        offsets = list(range(offset, end))
-                        builder = table.take_offsets(offsets)
-                        if column_list:
-                            schema_columns = [field.name for field in table.schema]
-                            available = [
-                                col for col in column_list if col in schema_columns
-                            ]
-                            if available:
-                                builder = builder.select(available)
-                        result_table = builder.to_arrow()
-
-                    logger.info(
-                        f"Read {result_table.num_rows} rows from {dataset_name} "
-                        f"(offset={offset}, limit={limit}, total={total_count})"
-                    )
-                except (AttributeError, TypeError):
-                    # Older LanceDB without take_offsets: materialise, then slice.
-                    logger.info(
-                        f"Native pagination unavailable, using Arrow slice for {dataset_name}"
-                    )
-                    arrow_table = table.to_arrow()
-                    total_count = arrow_table.num_rows
-
-                    if column_list:
-                        available = [
-                            col for col in column_list if col in arrow_table.column_names
-                        ]
-                        if available:
-                            arrow_table = arrow_table.select(available)
-
-                    result_table = arrow_table.slice(offset, limit)
+                result_table = arrow_table.slice(offset, limit)
 
         except Exception as general_error:
             logger.error(f"Reading failed for {dataset_name}: {general_error}")
