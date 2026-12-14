@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 import logging
 import math
 import os
+import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
 
@@ -67,6 +68,22 @@ MAX_LIMIT = 200
 # Upper bound for one datatables page. DataTables uses -1 for "all", which
 # would otherwise mean "materialise the whole table into one JSON response".
 MAX_DATATABLES_LENGTH = 5000
+
+# Absolute paths in driver messages leak the host layout: /a/b/c -> <path>.
+_ABSOLUTE_PATH_RE = re.compile(r"(?:/[\w.+-]+){2,}")
+
+
+def _safe_error_detail(error: BaseException) -> str:
+    """A short, path-free version of an internal error message.
+
+    DuckDB appends the offending SQL after a blank line and "LINE n:", and
+    Lance messages carry absolute paths. Neither belongs in an HTTP response,
+    so the remainder is trimmed and scrubbed; the full text stays in the log.
+    """
+    message = str(error).split("\n\nLINE ", 1)[0]
+    message = " ".join(message.split())
+    message = _ABSOLUTE_PATH_RE.sub("<path>", message)
+    return message[:200] or type(error).__name__
 
 
 def validate_dataset_name(name: str) -> bool:
@@ -302,7 +319,7 @@ async def health_check():
         }
     except Exception as e:
         logger.error(f"Error in health check: {e}")
-        return {"ok": False, "error": str(e)}
+        return {"ok": False, "error": _safe_error_detail(e)}
 
 
 @app.get("/datasets")
@@ -477,7 +494,7 @@ def get_dataset_rows(
             error_data = [
                 ["Unable to read dataset"],
                 [dataset_name],
-                [f"Error: {str(general_error)[:200]}"],
+                [f"Error: {_safe_error_detail(general_error)}"],
             ]
             result_table = pa.Table.from_arrays(error_data, schema=error_schema)
             total_count = 1
@@ -840,8 +857,8 @@ def get_datatables_data(dataset_name: str, payload: DataTablesRequest):
         }
 
     except Exception as e:
-        logger.error(f"Error entirely: {e}")
-        return {"draw": payload.draw, "error": str(e), "data": []}
+        logger.exception(f"Error entirely: {e}")
+        return {"draw": payload.draw, "error": _safe_error_detail(e), "data": []}
 
 
 # Mount static files - use vanilla version by default
