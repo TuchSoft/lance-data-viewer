@@ -601,17 +601,59 @@ class DataTablesRequest(BaseModel):
     searchBuilder: Optional[Dict[str, Any]] = None
 
 
-def parse_searchbuilder_rules(rules: Dict[str, Any]) -> str:
-    """Recursively parse DataTables searchBuilder rules into SQL"""
+def _quote_ident(name: Any) -> str:
+    """Escape a DuckDB identifier.
+
+    Column names are dataset content: Lance happily stores a column called
+    ``we"ird``, so quoting has to double embedded quotes.
+    """
+    return '"' + str(name).replace('"', '""') + '"'
+
+
+def _sql_literal(value: Any) -> str:
+    """Render a value as a SQL literal, never as SQL text.
+
+    Strings are single-quoted with embedded quotes doubled, which is the
+    standard escape in DuckDB. Nothing from the request is concatenated raw.
+    """
+    if value is None:
+        return "NULL"
+    if isinstance(value, bool):
+        return "TRUE" if value else "FALSE"
+    if isinstance(value, (int, float)):
+        return str(value)
+    return "'" + str(value).replace("'", "''") + "'"
+
+
+def _like_pattern(value: Any, prefix: str = "%", suffix: str = "%") -> str:
+    """A LIKE/ILIKE pattern literal wrapped around untrusted text."""
+    return _sql_literal(f"{prefix}{value}{suffix}")
+
+
+def parse_searchbuilder_rules(rules: Dict[str, Any], resolve_column) -> str:
+    """Recursively parse DataTables searchBuilder rules into SQL.
+
+    ``resolve_column`` maps a client-supplied column name onto a real schema
+    column (or None). Identifiers and values are always escaped, and the
+    AND/OR joiner is allow-listed rather than interpolated.
+    """
+    if not isinstance(rules, dict):
+        return ""
+
     # Handle both "rules"/"condition" and "criteria"/"logic" naming conventions
     child_rules = rules.get("rules") or rules.get("criteria")
     condition = rules.get("condition") or rules.get("logic")
 
     if child_rules is not None and condition is not None:
-        condition = condition.upper()  # Ensure AND/OR is uppercase
+        if not isinstance(child_rules, list):
+            child_rules = [child_rules]
+        condition = str(condition).upper()
+        if condition not in ("AND", "OR"):
+            condition = "AND"
+
         sql_parts = []
         for rule in child_rules:
-            part = parse_searchbuilder_rules(rule)
+            part = parse_searchbuilder_rules(rule, resolve_column)
             if part:
                 sql_parts.append(part)
 
@@ -622,7 +664,7 @@ def parse_searchbuilder_rules(rules: Dict[str, Any]) -> str:
         return f"({joiner.join(sql_parts)})"
 
     # Base rule
-    field = rules.get("origData") or rules.get("data")
+    field = resolve_column(rules.get("origData") or rules.get("data"))
     if field is None:
         return ""
 
@@ -631,58 +673,45 @@ def parse_searchbuilder_rules(rules: Dict[str, Any]) -> str:
         return ""
 
     values = rules.get("value", [])
+    if not isinstance(values, list):
+        values = [values]
     val1 = values[0] if len(values) > 0 else None
     val2 = values[1] if len(values) > 1 else None
 
-    # Safe column name quoting
-    col = f'"{field}"'
-
-    # Helper to quote strings but leave numbers (if they are numbers)
-    def sql_val(v):
-        if v is None:
-            return "NULL"
-        if isinstance(v, (int, float)):
-            return str(v)
-        # Try to see if it's a numeric string
-        try:
-            if v.replace(".", "", 1).isdigit():
-                return v
-        except:
-            pass
-        return f"'{v}'"
+    col = _quote_ident(field)
 
     if cond == "=":
-        return f"{col} = {sql_val(val1)}"
+        return f"{col} = {_sql_literal(val1)}"
     elif cond == "!=":
-        return f"{col} != {sql_val(val1)}"
+        return f"{col} != {_sql_literal(val1)}"
     elif cond == "<":
-        return f"{col} < {sql_val(val1)}"
+        return f"{col} < {_sql_literal(val1)}"
     elif cond == "<=":
-        return f"{col} <= {sql_val(val1)}"
+        return f"{col} <= {_sql_literal(val1)}"
     elif cond == ">":
-        return f"{col} > {sql_val(val1)}"
+        return f"{col} > {_sql_literal(val1)}"
     elif cond == ">=":
-        return f"{col} >= {sql_val(val1)}"
+        return f"{col} >= {_sql_literal(val1)}"
     elif cond == "contains":
-        return f"CAST({col} AS VARCHAR) ILIKE '%{val1}%'"
+        return f"CAST({col} AS VARCHAR) ILIKE {_like_pattern(val1)}"
     elif cond == "!contains":
-        return f"CAST({col} AS VARCHAR) NOT ILIKE '%{val1}%'"
+        return f"CAST({col} AS VARCHAR) NOT ILIKE {_like_pattern(val1)}"
     elif cond == "starts":
-        return f"CAST({col} AS VARCHAR) ILIKE '{val1}%'"
+        return f"CAST({col} AS VARCHAR) ILIKE {_like_pattern(val1, suffix='')}"
     elif cond == "!starts":
-        return f"CAST({col} AS VARCHAR) NOT ILIKE '{val1}%'"
+        return f"CAST({col} AS VARCHAR) NOT ILIKE {_like_pattern(val1, suffix='')}"
     elif cond == "ends":
-        return f"CAST({col} AS VARCHAR) ILIKE '%{val1}'"
+        return f"CAST({col} AS VARCHAR) ILIKE {_like_pattern(val1, prefix='')}"
     elif cond == "!ends":
-        return f"CAST({col} AS VARCHAR) NOT ILIKE '%{val1}'"
+        return f"CAST({col} AS VARCHAR) NOT ILIKE {_like_pattern(val1, prefix='')}"
     elif cond == "null":
         return f"{col} IS NULL"
     elif cond == "!null":
         return f"{col} IS NOT NULL"
     elif cond == "between":
-        return f"{col} BETWEEN {sql_val(val1)} AND {sql_val(val2)}"
+        return f"{col} BETWEEN {_sql_literal(val1)} AND {_sql_literal(val2)}"
     elif cond == "!between":
-        return f"{col} NOT BETWEEN {sql_val(val1)} AND {sql_val(val2)}"
+        return f"{col} NOT BETWEEN {_sql_literal(val1)} AND {_sql_literal(val2)}"
 
     return ""
 
@@ -732,6 +761,19 @@ async def get_datatables_data(dataset_name: str, request: Request):
             con.register("dataset", table.to_arrow())
 
         # Build SQL Query parts
+        #
+        # Everything below treats the request as untrusted: column names are
+        # resolved against the schema before they reach the query string, and
+        # values only ever appear as escaped literals.
+        schema_fields = {field.name: field.name for field in table.schema}
+        schema_fields_lower = {name.lower(): name for name in schema_fields}
+
+        def resolve_column(name: Any) -> Optional[str]:
+            """Return the schema's spelling of `name`, or None if unknown."""
+            if not isinstance(name, str):
+                return None
+            return schema_fields.get(name) or schema_fields_lower.get(name.lower())
+
         where_clauses = []
 
         # 1. Global Search
@@ -739,35 +781,35 @@ async def get_datatables_data(dataset_name: str, request: Request):
         if search_value:
             global_search = []
             for col in payload.columns:
-                if col.get("searchable") and col.get("data"):
+                if col.get("searchable"):
                     # Cast everything to string for global search
-                    col_name = col["data"]
-                    global_search.append(
-                        f"CAST(\"{col_name}\" AS VARCHAR) ILIKE '%{search_value}%'"
-                    )
+                    col_name = resolve_column(col.get("data"))
+                    if col_name:
+                        global_search.append(
+                            f"CAST({_quote_ident(col_name)} AS VARCHAR) "
+                            f"ILIKE {_like_pattern(search_value)}"
+                        )
             if global_search:
                 where_clauses.append(f"({' OR '.join(global_search)})")
 
         # 2. SearchBuilder
         if payload.searchBuilder:
             # support both "rules" and "criteria" formats
-            rules_key = "rules" if "rules" in payload.searchBuilder else "criteria"
-            if rules_key in payload.searchBuilder and payload.searchBuilder[rules_key]:
-                sb_sql = parse_searchbuilder_rules(payload.searchBuilder)
-                if sb_sql:
-                    where_clauses.append(sb_sql)
+            sb_sql = parse_searchbuilder_rules(payload.searchBuilder, resolve_column)
+            if sb_sql:
+                where_clauses.append(sb_sql)
 
         # 3. Column specific searches
         for col in payload.columns:
-            if (
-                col.get("searchable")
-                and col.get("search")
-                and col["search"].get("value")
-            ):
-                col_val = col["search"]["value"]
-                col_name = col["data"]
+            column_search = col.get("search")
+            if not col.get("searchable") or not isinstance(column_search, dict):
+                continue
+            col_val = column_search.get("value")
+            col_name = resolve_column(col.get("data"))
+            if col_val and col_name:
                 where_clauses.append(
-                    f"CAST(\"{col_name}\" AS VARCHAR) ILIKE '%{col_val}%'"
+                    f"CAST({_quote_ident(col_name)} AS VARCHAR) "
+                    f"ILIKE {_like_pattern(col_val)}"
                 )
 
         where_sql = ""
@@ -782,13 +824,17 @@ async def get_datatables_data(dataset_name: str, request: Request):
             order_parts = []
             for order in payload.order:
                 col_idx = order.get("column")
-                if col_idx is not None and col_idx < len(payload.columns):
-                    col_name = payload.columns[col_idx].get("data")
-                    if col_name:
-                        dir = order.get("dir", "asc").upper()
-                        if dir not in ["ASC", "DESC"]:
-                            dir = "ASC"
-                        order_parts.append(f'"{col_name}" {dir}')
+                if isinstance(col_idx, bool) or not isinstance(col_idx, int):
+                    continue
+                if not 0 <= col_idx < len(payload.columns):
+                    continue
+                col_name = resolve_column(payload.columns[col_idx].get("data"))
+                if not col_name:
+                    continue
+                direction = str(order.get("dir", "asc")).upper()
+                if direction not in ("ASC", "DESC"):
+                    direction = "ASC"
+                order_parts.append(f"{_quote_ident(col_name)} {direction}")
 
             if order_parts:
                 order_sql = f" ORDER BY {', '.join(order_parts)}"
