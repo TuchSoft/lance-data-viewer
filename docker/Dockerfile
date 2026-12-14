@@ -9,12 +9,14 @@ COPY backend/requirements.txt backend/constraints-${LANCEDB_VERSION}.txt ./
 RUN pip install --no-cache-dir --user -c constraints-${LANCEDB_VERSION}.txt \
     -r requirements.txt
 
-# Download static dependencies for offline use (jQuery + DataTables)
+# Download static dependencies for offline use (jQuery + DataTables + Select2)
 FROM alpine:latest AS downloader
 RUN apk add --no-cache curl
 WORKDIR /download
 RUN curl -L -o datatables.min.css "https://cdn.datatables.net/v/dt/jq-3.7.0/dt-2.3.7/cr-2.1.2/date-1.6.3/sb-1.8.4/datatables.min.css" && \
-    curl -L -o datatables.min.js "https://cdn.datatables.net/v/dt/jq-3.7.0/dt-2.3.7/cr-2.1.2/date-1.6.3/sb-1.8.4/datatables.min.js"
+    curl -L -o datatables.min.js "https://cdn.datatables.net/v/dt/jq-3.7.0/dt-2.3.7/cr-2.1.2/date-1.6.3/sb-1.8.4/datatables.min.js" && \
+    curl -L -o select2.min.css "https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/css/select2.min.css" && \
+    curl -L -o select2.min.js "https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/js/select2.min.js"
 
 
 FROM python:3.11-slim-bookworm
@@ -49,7 +51,7 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
 
 # Build arguments for labels (redeclare after FROM)
 ARG LANCEDB_VERSION=0.36.0
-ARG APP_VERSION=0.5.0
+ARG APP_VERSION=0.5.1
 
 LABEL org.opencontainers.image.title="Lance Data Viewer (TuchSoft fork)"
 LABEL org.opencontainers.image.description="Read-only web viewer for Lance datasets, with server-side filtering, search and inline media preview"
