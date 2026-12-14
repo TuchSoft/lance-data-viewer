@@ -45,6 +45,26 @@ def test_column_name_payload_is_not_markup(browser_page):
     assert page.evaluate("window.name") in ("", None)
 
 
+def test_csp_does_not_break_the_ui(browser_page):
+    """The strict policy must not block jQuery/DataTables/Select2 themselves."""
+    page, base_url = browser_page
+    violations = []
+
+    def record(message):
+        if "Content Security Policy" in message.text:
+            violations.append(message.text)
+
+    page.on("console", record)
+    try:
+        page.goto(f"{base_url}/?dataset=victim")
+        page.wait_for_timeout(800)
+        assert violations == [], violations
+        page.wait_for_selector("#tableBody tr td", timeout=20000)
+        assert page.eval_on_selector_all("#tableBody tr", "els => els.length") == 2
+    finally:
+        page.remove_listener("console", record)
+
+
 def test_column_name_with_quote_does_not_break_rendering(browser_page):
     """A column called we"ird used to truncate the data-col attribute."""
     page, base_url = browser_page
