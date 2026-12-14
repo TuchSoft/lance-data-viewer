@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 
 from contextlib import asynccontextmanager
-import json
 import logging
 import math
 import os
@@ -12,11 +11,11 @@ import duckdb
 import lancedb
 import pyarrow as pa
 from packaging.version import parse as parse_version
-from fastapi import Body, FastAPI, HTTPException, Query, Request
+from fastapi import Body, FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from serialize_value import serialize_value
 
@@ -65,6 +64,9 @@ app.add_middleware(
 
 DATA_PATH = Path(os.getenv("DATA_PATH", "/data"))
 MAX_LIMIT = 200
+# Upper bound for one datatables page. DataTables uses -1 for "all", which
+# would otherwise mean "materialise the whole table into one JSON response".
+MAX_DATATABLES_LENGTH = 5000
 
 
 def validate_dataset_name(name: str) -> bool:
@@ -304,7 +306,7 @@ async def health_check():
 
 
 @app.get("/datasets")
-async def list_datasets():
+def list_datasets():
     try:
         db = get_lance_connection()
         if hasattr(db, "list_tables"):
@@ -321,7 +323,7 @@ async def list_datasets():
 
 
 @app.get("/datasets/{dataset_name}/schema")
-async def get_dataset_schema(dataset_name: str):
+def get_dataset_schema(dataset_name: str):
     if not validate_dataset_name(dataset_name):
         raise HTTPException(status_code=400, detail="Invalid dataset name")
 
@@ -354,7 +356,7 @@ async def get_dataset_schema(dataset_name: str):
 
 
 @app.get("/datasets/{dataset_name}/columns")
-async def get_dataset_columns(dataset_name: str):
+def get_dataset_columns(dataset_name: str):
     if not validate_dataset_name(dataset_name):
         raise HTTPException(status_code=400, detail="Invalid dataset name")
 
@@ -389,9 +391,9 @@ async def get_dataset_columns(dataset_name: str):
 
 
 @app.get("/datasets/{dataset_name}/rows")
-async def get_dataset_rows(
+def get_dataset_rows(
     dataset_name: str,
-    limit: int = Query(default=50, le=MAX_LIMIT),
+    limit: int = Query(default=50, ge=0, le=MAX_LIMIT),
     offset: int = Query(default=0, ge=0),
     columns: Optional[str] = Query(default=None),
 ):
@@ -502,7 +504,7 @@ async def get_dataset_rows(
 
 
 @app.get("/datasets/{dataset_name}/vector/preview")
-async def get_vector_preview(
+def get_vector_preview(
     dataset_name: str, column: str, limit: int = Query(default=100, le=MAX_LIMIT)
 ):
     if not validate_dataset_name(dataset_name):
@@ -557,12 +559,12 @@ async def get_vector_preview(
 
 
 class DataTablesRequest(BaseModel):
-    draw: int
-    start: int
-    length: int
-    search: Dict[str, Any]
-    order: List[Dict[str, Any]]
-    columns: List[Dict[str, Any]]
+    draw: int = 0
+    start: int = Field(default=0, ge=0)
+    length: int = 0
+    search: Dict[str, Any] = {}
+    order: List[Dict[str, Any]] = []
+    columns: List[Dict[str, Any]] = []
     searchBuilder: Optional[Dict[str, Any]] = None
 
 
@@ -682,26 +684,15 @@ def parse_searchbuilder_rules(rules: Dict[str, Any], resolve_column) -> str:
 
 
 @app.post("/datasets/{dataset_name}/datatables")
-async def get_datatables_data(dataset_name: str, request: Request):
+def get_datatables_data(dataset_name: str, payload: DataTablesRequest):
     if not validate_dataset_name(dataset_name):
         raise HTTPException(status_code=400, detail="Invalid dataset name")
 
     try:
-        body = await request.body()
         logger.info(
-            f"Received datatables request for {dataset_name}. Body size: {len(body)}"
+            f"Received datatables request for {dataset_name} (draw={payload.draw})"
         )
 
-        try:
-            payload_dict = json.loads(body)
-            payload = DataTablesRequest(**payload_dict)
-        except Exception as json_err:
-            logger.error(f"Failed to parse JSON body: {json_err}. Body: {body[:500]}")
-            return {
-                "draw": 0,
-                "error": f"JSON Parse Error: {str(json_err)}",
-                "data": [],
-            }
         db = get_lance_connection()
         table = db.open_table(dataset_name)
 
@@ -742,7 +733,7 @@ async def get_datatables_data(dataset_name: str, request: Request):
         where_clauses = []
 
         # 1. Global Search
-        search_value = payload.search.get("value")
+        search_value = (payload.search or {}).get("value")
         if search_value:
             global_search = []
             for col in payload.columns:
@@ -811,14 +802,18 @@ async def get_datatables_data(dataset_name: str, request: Request):
         else:
             recordsFiltered = recordsTotal
 
-        # Get the actual page of data
-        limit = payload.length
+        # Get the actual page of data. DataTables sends -1 for "All"; clamp
+        # everything to a sane page so one request cannot dump a whole table.
+        if payload.length > 0:
+            limit = min(payload.length, MAX_DATATABLES_LENGTH)
+        else:
+            limit = MAX_DATATABLES_LENGTH
         offset = payload.start
 
         data_query = f"SELECT * FROM dataset {where_sql} {order_sql}"
-        logger.info(f"Executing data query: {data_query}")
-        if limit > 0:  # DataTables uses -1 for "All"
+        if limit > 0:
             data_query += f" LIMIT {limit} OFFSET {offset}"
+        logger.info(f"Executing data query: {data_query}")
 
         result_arrow = _execute_arrow(con, data_query)
 
