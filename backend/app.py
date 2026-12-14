@@ -898,6 +898,16 @@ if not os.path.exists(static_dir):
 if os.path.exists(static_dir):
     app.mount("/", StaticFiles(directory=static_dir, html=True), name="static")
 
+def _bind_address() -> tuple:
+    """Host/port for the standalone server.
+
+    The default is loopback on purpose: this viewer has no authentication and
+    should not be reachable from the local network unless asked for. Set
+    HOST=0.0.0.0 to opt in (the Docker image does this inside the container).
+    """
+    return os.getenv("HOST", "127.0.0.1"), int(os.getenv("PORT", "8080"))
+
+
 if __name__ == "__main__":
     import uvicorn
 
@@ -906,4 +916,5 @@ if __name__ == "__main__":
     logger.info(f"LanceDB: {lancedb.__version__}, PyArrow: {pa.__version__}")
     logger.info(f"Data path: {DATA_PATH}")
 
-    uvicorn.run(app, host="0.0.0.0", port=8080)
+    host, port = _bind_address()
+    uvicorn.run(app, host=host, port=port)

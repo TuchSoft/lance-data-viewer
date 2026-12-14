@@ -42,7 +42,7 @@ chmod -R o+rx /path/to/your/lance
 3. **Run it**
 
 ```bash
-docker run --rm -p 8080:8080 \
+docker run --rm -p 127.0.0.1:8080:8080 \
     -v /path/to/your/lance:/data:ro \
     ghcr.io/tuchsoft/lance-data-viewer:lancedb-0.36.0
 ```
@@ -103,12 +103,15 @@ rather than published, because their packages are no longer on PyPI.
 
 ## Configuration
 
-| Variable    | Default | Notes                                                    |
-| ----------- | ------- | -------------------------------------------------------- |
-| `DATA_PATH` | `/data` | Directory holding the Lance tables                       |
-| `PORT`      | `8080`  | Not used by the plain `docker run`; set your own mapping |
+| Variable    | Default     | Notes                                                       |
+| ----------- | ----------- | ----------------------------------------------------------- |
+| `DATA_PATH` | `/data`     | Directory holding the Lance tables                          |
+| `HOST`      | `127.0.0.1` | Bind address for `python app.py`; set `0.0.0.0` to reach the network |
+| `PORT`      | `8080`      | Ignored by the plain `docker run`; set your own mapping     |
 
-Change the published port with `-p 9000:8080`. Keep the `:ro` flag on the mount.
+Change the published port with `-p 127.0.0.1:9000:8080`. Keep the `:ro` flag
+on the mount. The `127.0.0.1:` prefix matters: without it Docker publishes on
+every interface, and this viewer has no authentication.
 
 ## Build from source
 
@@ -117,7 +120,7 @@ docker build -f docker/Dockerfile \
     --build-arg LANCEDB_VERSION=0.36.0 \
     -t lance-data-viewer:dev .
 
-docker run --rm -p 8080:8080 -v "$(pwd)/data:/data:ro" lance-data-viewer:dev
+docker run --rm -p 127.0.0.1:8080:8080 -v "$(pwd)/data:/data:ro" lance-data-viewer:dev
 ```
 
 Run the API directly without Docker:
@@ -125,7 +128,7 @@ Run the API directly without Docker:
 ```bash
 cd backend
 pip install -c constraints-0.36.0.txt -r requirements.txt
-DATA_PATH=/path/to/lance python -m uvicorn app:app --host 0.0.0.0 --port 8080
+DATA_PATH=/path/to/lance python -m uvicorn app:app --host 127.0.0.1 --port 8080
 ```
 
 Useful endpoints:
@@ -152,7 +155,7 @@ media preview can be tried out locally:
 
 ```bash
 python scripts/make-demo-dataset.py ./demo-data
-docker run --rm -p 8080:8080 -v "$(pwd)/demo-data:/data:ro" \
+docker run --rm -p 127.0.0.1:8080:8080 -v "$(pwd)/demo-data:/data:ro" \
     lance-data-viewer:dev
 ```
 
