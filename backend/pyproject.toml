@@ -12,9 +12,12 @@ dependencies = [
     "numpy>=2,<3",
     "pyarrow>=25,<26",
     "python-multipart==0.0.32",
-    "duckdb",
+    "duckdb>=2.0,<3",
 ]
 
 [build-system]
 requires = ["setuptools>=83.0.0", "wheel>=0.47.0"]
 build-backend = "setuptools.build_meta"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

@@ -77,6 +77,41 @@ def get_lance_connection():
     return lancedb.connect(str(DATA_PATH))
 
 
+def _execute_arrow(con, query: str) -> pa.Table:
+    """Run a DuckDB query and return the result as an Arrow table.
+
+    The connection API moved: duckdb 1.x exposes ``arrow()``, duckdb 2.x only
+    has ``to_arrow_table()`` and older releases ``fetch_arrow_table()``. The
+    requirements pin the major version, but the ladder keeps local
+    environments with any of them working.
+    """
+    result = con.sql(query) if hasattr(con, "sql") else con.execute(query)
+    for method_name in ("to_arrow_table", "arrow", "fetch_arrow_table"):
+        to_arrow = getattr(result, method_name, None)
+        if to_arrow is not None:
+            result = to_arrow()
+            break
+    else:
+        raise RuntimeError("This duckdb build cannot return Arrow tables")
+
+    # Some versions hand back a RecordBatchReader; collect it into a Table.
+    if hasattr(result, "read_all"):
+        result = result.read_all()
+    return result
+
+
+def _execute_scalar(con, query: str):
+    """Run a query and return the first column of its first row.
+
+    Going through the same entry point as `_execute_arrow` matters: a result
+    left half-read on the connection makes DuckDB reject subsequent work with
+    "Resource In Use Error".
+    """
+    result = con.sql(query) if hasattr(con, "sql") else con.execute(query)
+    rows = result.fetchall()
+    return rows[0][0] if rows else None
+
+
 def serialize_arrow_value(value):
     try:
         # Stop immediately if the Arrow scalar is null
@@ -761,7 +796,7 @@ async def get_datatables_data(dataset_name: str, request: Request):
         # Get total records after filtering
         if where_clauses:
             count_query = f"SELECT COUNT(*) FROM dataset {where_sql}"
-            recordsFiltered = con.execute(count_query).fetchone()[0]
+            recordsFiltered = _execute_scalar(con, count_query)
         else:
             recordsFiltered = recordsTotal
 
@@ -774,12 +809,7 @@ async def get_datatables_data(dataset_name: str, request: Request):
         if limit > 0:  # DataTables uses -1 for "All"
             data_query += f" LIMIT {limit} OFFSET {offset}"
 
-        result_arrow = con.execute(data_query).arrow()
-
-        # duckdb .arrow() might return a RecordBatchReader in some versions,
-        # so we need to collect it into a Table
-        if hasattr(result_arrow, "read_all"):
-            result_arrow = result_arrow.read_all()
+        result_arrow = _execute_arrow(con, data_query)
 
         # Process result rows just like the standard /rows endpoint
         rows = []

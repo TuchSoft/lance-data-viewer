@@ -5,5 +5,5 @@ numpy
 lancedb
 pylance
 pyarrow
-duckdb
+duckdb>=2.0,<3
 packaging
