@@ -68,6 +68,13 @@ jobs:
     - name: Install Chromium
       run: python -m playwright install --with-deps chromium
 
+    - name: Download web dependencies
+      # index.html loads jQuery/DataTables/Select2 from web/vanilla/vendor, which
+      # is gitignored and produced by this script. The Docker image does its own
+      # download; a fresh checkout does not, and without it the page throws
+      # before DataTables is initialised.
+      run: ./scripts/download_web_deps.sh
+
     - name: Run browser tests
       working-directory: backend
       run: python -m pytest -q tests/test_frontend_xss.py
