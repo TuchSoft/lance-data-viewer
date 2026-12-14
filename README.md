@@ -179,6 +179,15 @@ docker run --rm -p 127.0.0.1:8080:8080 -v "$(pwd)/demo-data:/data:ro" \
     lance-data-viewer:dev
 ```
 
+## Security
+
+This viewer has **no authentication by design** and is meant to run on your own
+machine: it binds `127.0.0.1` by default, and the Docker examples publish on
+`127.0.0.1` too. Datasets are treated as untrusted input.
+
+See [`SECURITY.md`](SECURITY.md) for the threat model, what is in and out of
+scope, and how to report a problem privately.
+
 ## Upstream and license
 
 Built on [lance-format/lance-data-viewer](https://github.com/lance-format/lance-data-viewer).
