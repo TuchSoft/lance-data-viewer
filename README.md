@@ -139,6 +139,26 @@ curl http://localhost:8080/datasets
 curl "http://localhost:8080/datasets/my-table/rows?limit=5"
 ```
 
+## Tests
+
+The backend suite runs against temporary fixture datasets, several of them
+intentionally hostile (apostrophes in values, `<svg onload=...>` in cells, a
+column called `we"ird`, NaN/Infinity floats, a table actually named `images`):
+
+```bash
+cd backend
+pip install -r requirements-dev.txt
+python -m pytest
+```
+
+A few tests drive the real UI in Chromium to check that dataset content is
+rendered as text and that the CSP does not block the vendored JS. They are
+skipped when Playwright is not installed:
+
+```bash
+python -m playwright install chromium
+```
+
 ## Notes on compatibility
 
 The fork was brought up to the current upstream code and dependency set, so it

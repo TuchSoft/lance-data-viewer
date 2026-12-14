@@ -82,16 +82,23 @@ This fork makes that requirement stricter. Upstream's API is read-only GET; this
 fork adds a POST endpoint that composes and executes SQL. Consequences that must
 hold for any deployment:
 
-- Never expose the container beyond localhost / an authenticating proxy.
+- The standalone server binds `127.0.0.1` by default (`HOST=0.0.0.0` is an
+explicit opt-in) and the README publishes Docker on `127.0.0.1` too. Never
+expose the container beyond localhost / an authenticating proxy.
 - No upstream security fix will ever land on the fork-owned paths. The datatable
-  layer is this fork's own attack surface and needs its own tests and review;
-  upstream's test suite does not cover it.
-- Upstream security commits that are **not** in this tree yet and must be ported
-  by hand when the corresponding code is touched:
-  - `10cd7ff` "render frontend content with safe DOM APIs" — the pattern applies
-    to this fork's `app.js`, but the diff does not apply (different frontend).
-  - `4e54f61` "ignore stale frontend responses" — same, the data path is now
-    DataTables ajax rather than a page fetch.
+  layer is this fork's own attack surface; `backend/tests` now covers it
+  (`test_datatables_sqli.py`, `test_frontend_xss.py`, `test_request_limits.py`,
+  ...), including the browser-side rendering paths. Keep that suite green.
+- SQL is never built from request text: column names are resolved against the
+  live schema and values are escaped as literals (`_quote_ident`,
+  `_sql_literal`). Anything that touches `con.execute` must go through those.
+- Dataset content is untrusted: the frontend escapes every interpolated value
+  (`escapeHtml`) and a strict CSP (`script-src 'self'`) is applied.
+- Upstream security commits and their status here:
+  - `10cd7ff` "render frontend content with safe DOM APIs" — reimplemented as
+    `escapeHtml` in the fork's `app.js`.
+  - `4e54f61` "ignore stale frontend responses" — still deferred; the data path
+    is DataTables ajax rather than a page fetch, so a request counter is needed.
 
 ## Syncing from upstream
 
@@ -132,4 +139,5 @@ this file and record anything absorbed or consciously skipped below.
 | 2026-12-14 | `4fe4268` (FixedSizeList vectors, nested schemas, text wrapping) | Reimplemented in the fork as `5b3980b`, `19b0dcc`, `83ba9d3`; not cherry-picked. |
 | 2026-12-14 | `10cd7ff` (safe DOM APIs), `4e54f61` (stale responses) | Deliberately deferred — conflicts with the DataTables frontend; to be reimplemented manually. |
 | 2026-12-14 | `298e964` (blob visualization) | Serializer half inherited via `serialize_value.py`; UI half superseded by the fork's own media preview (`aba9956`). |
+| 2026-12-14 | — | Security hardening pass on fork-owned paths: escaped/composed SQL, HTML escaping for dataset content, CORS credentials off, loopback-by-default bind, threadpool handlers with a page cap, non-finite float handling, security headers, and a regression suite in `backend/tests`. |
 | 2026-12-14 | `d1f6fba` (IO optimization), `docker/Dockerfile.legacy*` | Skipped — the fork has its own pagination and a single Dockerfile. |
