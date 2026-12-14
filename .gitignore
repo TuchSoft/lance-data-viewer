@@ -67,6 +67,7 @@ logs/
 .tox/
 .nox/
 htmlcov/
+.playwright-mcp/
 
 # Jupyter Notebook
 .ipynb_checkpoints

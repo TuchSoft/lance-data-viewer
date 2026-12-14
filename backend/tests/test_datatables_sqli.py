@@ -78,6 +78,20 @@ def test_stacked_statement_is_neutralised(client, dt, tmp_path):
     assert not target.exists()
 
 
+def test_ssrf_payload_is_neutralised(client, dt):
+    """DuckDB/httpfs must not be asked to fetch a URL on the client's behalf."""
+    body = client.post(
+        "/datasets/victim/datatables",
+        json=dt(
+            value=(
+                "zzz' OR (SELECT count(*) FROM read_text('http://169.254.169.254/')) > 0 -- "
+            )
+        ),
+    ).json()
+    assert "error" not in body, body["error"]
+    assert body["data"] == []
+
+
 def test_search_builder_values_are_literals(client, dt):
     payload = dt(
         search_builder={
