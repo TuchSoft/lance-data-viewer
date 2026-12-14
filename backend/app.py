@@ -68,9 +68,15 @@ MAX_LIMIT = 200
 
 
 def validate_dataset_name(name: str) -> bool:
+    """Lance table names: alphanumeric plus _ - . (no path separators).
+
+    Lance accepts periods in table names, so do not reject them here; the
+    leading-dot and double-dot checks keep the name from looking like a path.
+    """
     return (
-        name.replace("_", "").replace("-", "").isalnum()
+        name.replace("_", "").replace("-", "").replace(".", "").isalnum()
         and not name.startswith(".")
+        and ".." not in name
         and len(name) <= 100
     )
 
